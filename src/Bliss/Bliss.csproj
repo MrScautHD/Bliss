@@ -44,7 +44,7 @@
         <PackageReference Include="SDL3-CS.MacOS" Version="3.4.20" />
         <PackageReference Include="SDL3-CS.Android" Version="3.4.20" />
         <PackageReference Include="SDL3-CS.iOS" Version="3.4.20" />
-        <PackageReference Include="AssimpNetter" Version="6.0.5" />
+        <PackageReference Include="AssimpNetter" Version="6.0.6" />
         <PackageReference Include="FontStashSharp.PlatformAgnostic" Version="1.6.2" />
         <PackageReference Include="JAJ.Packages.MiniAudioEx" Version="4.0.1" />
         <PackageReference Include="StbImageSharp" Version="2.30.16" />
