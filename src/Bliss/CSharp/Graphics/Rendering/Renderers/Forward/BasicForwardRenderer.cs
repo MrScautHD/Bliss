@@ -79,7 +79,7 @@ public class BasicForwardRenderer : Disposable, IRenderer {
             PrimitiveTopology = PrimitiveTopology.TriangleList
         };
     }
-
+    
     /// <summary>
     /// Queues a renderable for drawing.
     /// </summary>
@@ -100,10 +100,16 @@ public class BasicForwardRenderer : Disposable, IRenderer {
     /// <param name="framebuffer">The framebuffer defining the rendering target and its properties.</param>
     public void Draw(CommandList commandList, Framebuffer framebuffer) {
         Cam3D? cam3D = Cam3D.ActiveCamera;
-
+        
         if (cam3D == null) {
+            this._opaqueRenderables.Clear();
+            this._translucentRenderables.Clear();
             return;
         }
+        
+        // Cull renderables.
+        this.CullRenderables(this._opaqueRenderables, cam3D.GetFrustum());
+        this.CullRenderables(this._translucentRenderables, cam3D.GetFrustum());
         
         // Draw Skybox.
         this.SkyBox?.Draw(commandList, framebuffer, cam3D.GetProjection(), cam3D.GetView());
@@ -213,7 +219,7 @@ public class BasicForwardRenderer : Disposable, IRenderer {
                 commandList.SetVertexBuffer(1, renderable.GetInstanceVertexBuffer());
                 
                 // Draw.
-                commandList.DrawIndexed(renderable.Mesh.IndexCount, renderable.InstanceCount, 0, 0, 0);
+                commandList.DrawIndexed(renderable.Mesh.IndexCount, renderable.VisibleInstanceCount, 0, 0, 0);
             }
             else {
                 
@@ -232,7 +238,7 @@ public class BasicForwardRenderer : Disposable, IRenderer {
                 commandList.SetVertexBuffer(1, renderable.GetInstanceVertexBuffer());
                 
                 // Draw.
-                commandList.Draw(renderable.Mesh.VertexCount, renderable.InstanceCount, 0, 0);
+                commandList.Draw(renderable.Mesh.VertexCount, renderable.VisibleInstanceCount, 0, 0);
             }
             else {
                 
@@ -268,6 +274,15 @@ public class BasicForwardRenderer : Disposable, IRenderer {
         if (renderable.IsMaterialBufferDirty) {
             renderable.UpdateMaterialBuffer(commandList);
         }
+    }
+    
+    /// <summary>
+    /// Removes renderables that are not visible within the specified view frustum.
+    /// </summary>
+    /// <param name="renderables">The collection of renderables to test and remove from when they are outside the frustum or otherwise not visible.</param>
+    /// <param name="frustum">The view frustum used to determine renderable visibility.</param>
+    private void CullRenderables(List<Renderable> renderables, Frustum frustum) {
+        renderables.RemoveAll(renderable => !renderable.PrepareVisibility(frustum));
     }
     
     protected override void Dispose(bool disposing) { }

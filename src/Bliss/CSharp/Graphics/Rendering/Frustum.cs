@@ -72,12 +72,12 @@ public class Frustum {
     }
     
     /// <summary>
-    /// Checks if a point is contained within the frustum.
+    /// Checks if a point is inside the frustum.
     /// </summary>
     /// <param name="point">The point to check.</param>
-    /// <returns>True if the point is contained within the frustum, otherwise false.</returns>
-    public bool ContainsPoint(Vector3 point) {
-        foreach (var plane in this._planes) {
+    /// <returns>True if the point is inside or on the edge of the frustum, otherwise false.</returns>
+    public bool IntersectsPoint(Vector3 point) {
+        foreach (Plane plane in this._planes) {
             float distance = Plane.DotCoordinate(plane, point);
             
             if (distance < 0) {
@@ -89,13 +89,13 @@ public class Frustum {
     }
     
     /// <summary>
-    /// Checks if a sphere is contained within the frustum.
+    /// Checks if a sphere intersects the frustum or lies inside it.
     /// </summary>
     /// <param name="center">The center of the sphere.</param>
     /// <param name="radius">The radius of the sphere.</param>
-    /// <returns>True if the sphere is contained within the frustum, otherwise false.</returns>
-    public bool ContainsSphere(Vector3 center, float radius) {
-        foreach (var plane in this._planes) {
+    /// <returns>False if the sphere is completely outside a frustum plane, otherwise true.</returns>
+    public bool IntersectsSphere(Vector3 center, float radius) {
+        foreach (Plane plane in this._planes) {
             float distance = Plane.DotCoordinate(plane, center);
             
             if (distance < -radius) {
@@ -107,12 +107,12 @@ public class Frustum {
     }
     
     /// <summary>
-    /// Checks if a bounding box is contained within the frustum.
+    /// Checks if an axis-aligned bounding box intersects the frustum or lies inside it.
     /// </summary>
     /// <param name="box">The bounding box to check.</param>
-    /// <returns>True if the bounding box is contained within the frustum, otherwise false.</returns>
-    public bool ContainsBox(BoundingBox box) {
-        foreach (var plane in this._planes) {
+    /// <returns>False if the box is completely outside a frustum plane, otherwise true.</returns>
+    public bool IntersectsBox(BoundingBox box) {
+        foreach (Plane plane in this._planes) {
             bool allOutside = true;
             
             for (int i = 0; i < 8; i++) {
@@ -133,40 +133,50 @@ public class Frustum {
                 return false;
             }
         }
-
+        
         return true;
     }
-
+    
     /// <summary>
-    /// Checks if a oriented box is contained within the frustum.
+    /// Checks if a rotated box intersects the frustum or lies inside it.
     /// </summary>
-    /// <param name="box">The oriented box to check.</param>
-    /// <param name="origin">The origin of the oriented box.</param>
-    /// <param name="rotation">The rotation of the oriented box.</param>
-    /// <returns>True if the oriented box is contained within the frustum, otherwise false.</returns>
-    public bool ContainsOrientedBox(BoundingBox box, Vector3 origin, Quaternion rotation) {
-        foreach (var plane in this._planes) {
-            bool allOutside = true;
-
-            for (int i = 0; i < 8; i++) {
-                float x = (i & 1) == 0 ? box.Min.X : box.Max.X;
-                float y = (i & 2) == 0 ? box.Min.Y : box.Max.Y;
-                float z = (i & 4) == 0 ? box.Min.Z : box.Max.Z;
-
-                Vector3 corner = Vector3.Transform(new Vector3(x, y, z) - origin, rotation) + origin;
-                float distance = Plane.DotCoordinate(plane, corner);
+    /// <param name="box">The box before rotation.</param>
+    /// <param name="origin">The point the box is rotated around.</param>
+    /// <param name="rotation">The rotation of the box.</param>
+    /// <returns>False if the box is completely outside a frustum plane, otherwise true.</returns>
+    public bool IntersectsOrientedBox(BoundingBox box, Vector3 origin, Quaternion rotation) {
+        Matrix4x4 world = Matrix4x4.CreateTranslation(-origin) *
+                          Matrix4x4.CreateFromQuaternion(rotation) *
+                          Matrix4x4.CreateTranslation(origin);
+        
+        return this.IntersectsOrientedBox(box, world);
+    }
+    
+    /// <summary>
+    /// Checks if a transformed box intersects the frustum or lies inside it.
+    /// </summary>
+    /// <param name="box">The box in local space.</param>
+    /// <param name="world">The matrix that transforms the box into world space.</param>
+    /// <returns>False if the box is completely outside a frustum plane, otherwise true.</returns>
+    public bool IntersectsOrientedBox(BoundingBox box, Matrix4x4 world) {
+        Vector3 center = Vector3.Transform((box.Min + box.Max) * 0.5F, world);
+        Vector3 halfSize = (box.Max - box.Min) * 0.5F;
+        
+        // Vectors from the center to the box faces, in world space.
+        Vector3 halfAxisX = Vector3.TransformNormal(Vector3.UnitX * halfSize.X, world);
+        Vector3 halfAxisY = Vector3.TransformNormal(Vector3.UnitY * halfSize.Y, world);
+        Vector3 halfAxisZ = Vector3.TransformNormal(Vector3.UnitZ * halfSize.Z, world);
+        
+        foreach (Plane plane in this._planes) {
+            float radius = MathF.Abs(Vector3.Dot(plane.Normal, halfAxisX)) +
+                           MathF.Abs(Vector3.Dot(plane.Normal, halfAxisY)) +
+                           MathF.Abs(Vector3.Dot(plane.Normal, halfAxisZ));
             
-                if (distance >= 0) {
-                    allOutside = false;
-                    break;
-                }
-            }
-
-            if (allOutside) {
+            if (Plane.DotCoordinate(plane, center) + radius < 0.0F) {
                 return false;
             }
         }
-
+        
         return true;
     }
 }

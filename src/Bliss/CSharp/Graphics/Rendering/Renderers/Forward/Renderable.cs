@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Bliss.CSharp.Geometry;
 using Bliss.CSharp.Geometry.Meshes;
 using Bliss.CSharp.Graphics.Pipelines.Buffers;
 using Bliss.CSharp.Graphics.Rendering.Renderers.Forward.Materials.Data;
@@ -42,6 +43,21 @@ public class Renderable : Disposable {
     public uint InstanceCount => (uint) this._transformCount;
     
     /// <summary>
+    /// Number of visible transforms prepared for the current camera.
+    /// </summary>
+    public uint VisibleInstanceCount { get; private set; }
+    
+    /// <summary>
+    /// Gets or sets whether the renderer performs frustum culling for this renderable.
+    /// </summary>
+    public bool FrustumCulling;
+    
+    /// <summary>
+    /// The bounding box that defines the spatial bounds of this renderable object.
+    /// </summary>
+    public BoundingBox CullingBounds;
+    
+    /// <summary>
     /// Gets a value indicating whether this renderable has any bone matrices.
     /// </summary>
     public bool HasBones => this._boneMatrices?.Length > 0;
@@ -77,17 +93,20 @@ public class Renderable : Disposable {
     private Transform[] _transforms;
     
     /// <summary>
-    /// The number of logically active transforms. This is the slice of
-    /// <see cref="_transforms"/> that is meaningful and will be sent to the GPU.
+    /// The number of logically active transforms. This is the slice of <see cref="_transforms"/> that is meaningful and will be sent to the GPU.
     /// </summary>
     private int _transformCount;
     
     /// <summary>
-    /// The number of slots currently allocated in <see cref="_transforms"/> and
-    /// in <see cref="_instanceVertexBuffer"/>. Grows in powers-of-two (min 8).
+    /// The number of slots currently allocated in <see cref="_transforms"/> and in <see cref="_instanceVertexBuffer"/>. Grows in powers-of-two (min 8).
     /// Never shrinks so that repeated add/remove cycles don't thrash the GPU allocator.
     /// </summary>
     private uint _transformCapacity;
+    
+    /// <summary>
+    /// Indicates whether instance transformation matrices have already been prepared for the current visibility pass.
+    /// </summary>
+    private bool _hasPreparedInstanceMatrices;
     
     /// <summary>
     /// Reusable scratch buffer for converting <see cref="_transforms"/> to matrices before uploading
@@ -126,7 +145,8 @@ public class Renderable : Disposable {
     /// <param name="transform">The transform applied to the renderable.</param>
     /// <param name="copyMeshMaterial">If true, clones the mesh material for independent modification.</param>
     /// <param name="useInstancing">If true, enables GPU instancing even for a single transform.</param>
-    public Renderable(IMesh mesh, Transform transform, bool copyMeshMaterial = false, bool useInstancing = false) : this(mesh, [transform], copyMeshMaterial, useInstancing) { }
+    /// <param name="frustumCulling">If true, allows the renderable to be excluded from rendering when outside the view frustum.</param>
+    public Renderable(IMesh mesh, Transform transform, bool copyMeshMaterial = false, bool useInstancing = false, bool frustumCulling = true) : this(mesh, [transform], copyMeshMaterial, useInstancing, frustumCulling) { }
     
     /// <summary>
     /// Initializes a new <see cref="Renderable"/> using one or more transforms and optionally a cloned mesh material.
@@ -135,7 +155,8 @@ public class Renderable : Disposable {
     /// <param name="transforms">The transforms applied to the renderable, where providing more than one transform enables instanced rendering.</param>
     /// <param name="copyMeshMaterial">If true, clones the mesh material for independent modification.</param>
     /// <param name="useInstancing">If true, enables GPU instancing even for a single transform.</param>
-    public Renderable(IMesh mesh, Transform[] transforms, bool copyMeshMaterial = false, bool useInstancing = false) : this(mesh, transforms, copyMeshMaterial ? (Material) mesh.Material.Clone() : mesh.Material, useInstancing) { }
+    /// <param name="frustumCulling">If true, allows the renderable to be excluded from rendering when outside the view frustum.</param>
+    public Renderable(IMesh mesh, Transform[] transforms, bool copyMeshMaterial = false, bool useInstancing = false, bool frustumCulling = true) : this(mesh, transforms, copyMeshMaterial ? (Material) mesh.Material.Clone() : mesh.Material, useInstancing, frustumCulling) { }
     
     /// <summary>
     /// Initializes a new <see cref="Renderable"/> using a single transform and a specific material.
@@ -144,7 +165,8 @@ public class Renderable : Disposable {
     /// <param name="transform">The transform applied to the renderable.</param>
     /// <param name="material">The material used for rendering.</param>
     /// <param name="useInstancing">If true, enables GPU instancing even for a single transform.</param>
-    public Renderable(IMesh mesh, Transform transform, Material material, bool useInstancing = false) : this(mesh, [transform], material, useInstancing) { }
+    /// <param name="frustumCulling">If true, allows the renderable to be excluded from rendering when outside the view frustum.</param>
+    public Renderable(IMesh mesh, Transform transform, Material material, bool useInstancing = false, bool frustumCulling = true) : this(mesh, [transform], material, useInstancing, frustumCulling) { }
     
     /// <summary>
     /// Initializes a new <see cref="Renderable"/> using one or more transforms and a specific material.
@@ -153,10 +175,13 @@ public class Renderable : Disposable {
     /// <param name="transforms">The transforms applied to the renderable, where providing more than one transform enables instanced rendering.</param>
     /// <param name="material">The material used for rendering.</param>
     /// <param name="useInstancing">If true, enables GPU instancing even for a single transform.</param>
-    public Renderable(IMesh mesh, Transform[] transforms, Material material, bool useInstancing = false) {
+    /// <param name="frustumCulling">If true, allows the renderable to be excluded from rendering when outside the view frustum.</param>
+    public Renderable(IMesh mesh, Transform[] transforms, Material material, bool useInstancing = false, bool frustumCulling = true) {
         this.Mesh = mesh;
-        this.UseInstancing = useInstancing;
         this.Material = material;
+        this.UseInstancing = useInstancing;
+        this.FrustumCulling = frustumCulling;
+        this.CullingBounds = mesh.GenBoundingBox();
         this._boneMatrices = mesh.IsSkinned ? Enumerable.Repeat(Matrix4x4.Identity, IMesh.MaxBoneCount).ToArray() : null;
         
         // Allocate the backing transform array.
@@ -203,7 +228,7 @@ public class Renderable : Disposable {
     /// </summary>
     /// <returns>A read-only span of transforms.</returns>
     public ReadOnlySpan<Transform> GetTransforms() {
-        return this._transforms;
+        return this._transforms.AsSpan(0, this._transformCount);
     }
     
     /// <summary>
@@ -313,11 +338,19 @@ public class Renderable : Disposable {
             return;
         }
         
-        for (int i = 0; i < this._transforms.Length; i++) {
-            this._tempInstanceTransforms[i] = this._transforms[i].GetMatrix();
+        if (!this._hasPreparedInstanceMatrices) {
+            this.VisibleInstanceCount = (uint) this._transformCount;
+            
+            for (int i = 0; i < this._transformCount; i++) {
+                this._tempInstanceTransforms[i] = this._transforms[i].GetMatrix();
+            }
         }
         
-        commandList.UpdateBuffer(this._instanceVertexBuffer, 0, new ReadOnlySpan<Matrix4x4>(this._tempInstanceTransforms, 0, this._transformCount));
+        if (this.VisibleInstanceCount > 0) {
+            commandList.UpdateBuffer(this._instanceVertexBuffer, 0, new ReadOnlySpan<Matrix4x4>(this._tempInstanceTransforms, 0, (int) this.VisibleInstanceCount));
+        }
+        
+        this._hasPreparedInstanceMatrices = false;
         this.IsInstanceVertexBufferDirty = false;
     }
     
@@ -420,6 +453,39 @@ public class Renderable : Disposable {
         this._materialDataBuffer.SetValueDeferred(commandList, 0, ref materialData);
         this.Material.IsDirty = false;
         this._hasMaterialChanged = false;
+    }
+    
+    /// <summary>
+    /// Culls the transforms against the frustum and prepares the visible instances for drawing.
+    /// </summary>
+    /// <param name="frustum">The frustum of the current camera.</param>
+    /// <returns>True if anything is visible, otherwise false.</returns>
+    public bool PrepareVisibility(Frustum frustum) {
+        this.VisibleInstanceCount = 0;
+        this._hasPreparedInstanceMatrices = false;
+        
+        for (int i = 0; i < this._transformCount; i++) {
+            Matrix4x4 world = this._transforms[i].GetMatrix();
+            
+            if (this.FrustumCulling && !frustum.IntersectsOrientedBox(this.CullingBounds, world)) {
+                continue;
+            }
+            
+            if (!this.UseInstancing) {
+                this.VisibleInstanceCount = 1;
+                return true;
+            }
+            
+            // Pack the visible matrices at the start of the upload buffer.
+            this._tempInstanceTransforms[this.VisibleInstanceCount++] = world;
+        }
+        
+        if (this.UseInstancing) {
+            this._hasPreparedInstanceMatrices = true;
+            this.IsInstanceVertexBufferDirty = true;
+        }
+        
+        return this.VisibleInstanceCount > 0;
     }
     
     /// <summary>

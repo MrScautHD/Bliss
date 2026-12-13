@@ -2,12 +2,12 @@
     
     <!-- Project -->
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <NoWarn>$(NoWarn);CS8618</NoWarn>
-        <LangVersion>14</LangVersion>
+        <LangVersion>15</LangVersion>
     </PropertyGroup>
     
     <!-- Nuget -->
@@ -35,9 +35,9 @@
     
     <!-- Libraries -->
     <ItemGroup>
-        <PackageReference Include="Veldrith" Version="1.2.25" />
-        <PackageReference Include="Veldrith.MetalBindings" Version="1.2.25" />
-        <PackageReference Include="Veldrith.SPIRV" Version="1.2.25" />
+        <PackageReference Include="Veldrith" Version="1.2.26" />
+        <PackageReference Include="Veldrith.MetalBindings" Version="1.2.26" />
+        <PackageReference Include="Veldrith.SPIRV" Version="1.2.26" />
         <PackageReference Include="SDL3-CS" Version="3.4.20" />
         <PackageReference Include="SDL3-CS.Windows" Version="3.4.20" />
         <PackageReference Include="SDL3-CS.Linux" Version="3.4.20" />
